@@ -1,15 +1,26 @@
 ---
 name: paper-audit
-description: "Toolkit for auditing modeling contest papers: Word compliance scanning, formula/subscript/TOC repair, and submission packaging. Use when verifying paper claims, fixing formatting, or assembling deliverables."
+description: "Toolkit for auditing and repairing modeling contest papers: Word compliance scanning, formula/subscript/TOC repair, and submission packaging. Use when verifying paper claims, fixing formatting, or assembling deliverables."
 ---
 
 # Paper Audit Toolkit
 
-## When to use
-- Audit a modeling paper against reproduced code/data results.
-- Check submission compliance (team number, header, language, references, page limit).
-- Fix Word formatting: OMML formulas, chemical subscripts, TOC field, page numbering, stray whitespace.
-- Package final submission files with correct names.
+## What is actually implemented
+
+| Capability | Script | Status |
+|-----------|--------|--------|
+| Compliance scan (placeholders, Chinese, `$$`, CO2, subscripts, TOC, header, whitespace) | `scripts/audit_docx.py` | ✅ read-only, tested |
+| Chemical subscripts: literal `CO2` → real subscript runs | `scripts/fix_docx.py --subscripts` | ✅ tested |
+| Remove page-number restarts for continuous numbering | `scripts/fix_docx.py --page-numbers` | ✅ tested |
+| Static TOC paragraphs → real TOC field + `updateFields` | `scripts/fix_docx.py --toc` | ✅ tested |
+| Strip Word auto-numbering from `[n]` references | `scripts/fix_docx.py --refs` | ✅ tested |
+| Replace Chinese font names in XML attributes | `scripts/fix_docx.py --fonts` | ✅ tested |
+| `$$...$$` → OMML equation objects | `scripts/fix_docx.py --formulas` | ⚠️ best-effort; some LaTeX constructs yield malformed OMML in `mathml2omml` and are skipped with a warning |
+| PAGE / NUMPAGES header fields | — (manual Word COM) | 📋 procedure in `references/gotchas.md` |
+| Fact reproduction (run cited script, compare numbers) | — (agent workflow) | 📋 see §1–3 below |
+| Submission packaging | — (agent workflow) | 📋 see §7 below |
+
+Fact reproduction, compliance judgment and packaging are **agent reasoning tasks**, not scripted. The scripts handle mechanical docx edits only.
 
 ## Workflow
 
@@ -27,32 +38,37 @@ Record CSV outputs and figure paths. Keep the log.
 Compare paper values vs reproduced values per cell. Classify: exact / rounding / inconsistent / no-source. For "no-source" tables, run a dedicated script or recommend deletion.
 
 ### 4. Compliance scan
-Run `scripts/audit_docx.py <paper.docx>` for:
-- placeholder team numbers, Chinese characters, literal `CO2`, `$$` source, OMML count
-- header text, page-number restart, TOC field, figure count, trailing whitespace
+```
+python scripts/audit_docx.py <paper.docx>
+```
 
 ### 5. Format repair
-Use `scripts/fix_docx.py` helpers (copy into a working script and adapt):
-- `subscript_co2()` — split runs, add `w:vertAlign=subscript` on the 2
-- `latex_to_omml()` — requires `latex2mathml` + `mathml2omml`; inject with namespace declarations
-- `install_toc()` — replace static TOC paragraphs with a `TOC \\o "1-3"` field; set `w:updateFields=true`
-- `remove_page_restart()` — remove `w:pgNumType[start=1]` from sections so pages run continuously
-
-### 6. Export & package
-Use Word COM (Windows) to update fields and export PDF:
 ```
+python scripts/fix_docx.py <paper.docx> -o <fixed.docx> --all
+```
+Or select individual fixes: `--subscripts --toc --page-numbers --refs --formulas --fonts`.
+The script never overwrites the input unless `-o` is omitted; in that case a `.bak` is created.
+Formula deps: `pip install latex2mathml mathml2omml`.
+
+### 6. Word field refresh (Windows, Word installed)
+TOC page numbers and `Page X of Y` need Word to recalculate:
+```powershell
 $word=New-Object -ComObject Word.Application
+$word.Visible=$false; $word.DisplayAlerts=0
 $doc=$word.Documents.Open($path,$false,$false)
+$doc.Fields.Update()
 foreach($t in $doc.TablesOfContents){$t.Update()}
-$doc.Repaginate(); $doc.Save()
+$doc.Repaginate()
+foreach($t in $doc.TablesOfContents){$t.UpdatePageNumbers()}
+$doc.Save()
 $doc.ExportAsFixedFormat($pdf,17)
 ```
-Verify PDF page text starts `Team <number> Page 1 of N` and increments continuously.
+Verify PDF page text: first line `Team <number> Page 1 of N`, then increments continuously.
 
-Package:
+### 7. Package
 - `<problem><team>.pdf` — paper
 - `<problem><team>cns.pdf` — signed control sheet
-- `<problem><team>fj.zip` — source code + results + figures + AI declaration (exclude original competition data)
+- `<problem><team>fj.zip` — source + results + figures + AI declaration (exclude original competition data)
 
 ## References
 - `references/compliance_checklist.md` — APMCM/MCM/ICM rule checklist
