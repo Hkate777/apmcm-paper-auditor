@@ -1,14 +1,14 @@
 # Paper Auditor — 建模竞赛论文核查官
 
-An AI expert that audits modeling-contest papers: verifies paper claims against reproduced code/data, checks submission compliance, repairs Word formatting, and assembles the final delivery package.
+An AI expert that audits modeling-contest papers: verifies paper claims against reproduced code/data, checks submission compliance, repairs Word formatting, and assembles the final delivery package through a single submission gate.
 
 ## Type
 
-Agent (single AI expert). Category: 10-ProjectQuality. Version: 1.1.0.
+Agent (single AI expert). Category: 10-ProjectQuality. Version: 1.2.0.
 
 ## What actually works
 
-All scripts live in `skills/paper-audit/scripts/` and are covered by automated tests (14 tests, 91% statement coverage, CI on every push).
+All scripts live in `skills/paper-audit/scripts/` and are covered by automated tests (21 tests, CI on every push).
 
 | Script | Function | Status |
 |--------|----------|--------|
@@ -18,6 +18,10 @@ All scripts live in `skills/paper-audit/scripts/` and are covered by automated t
 | `compare_claims.py` | Cross-check inventory against reproduced CSV/JSON outputs; classify exact / rounding / inconsistent / exact_by_value / no-source; emit evidence-chain Markdown | ✅ tested |
 | `compliance_check.py` | Checklist automation: naming, header/team consistency, identity leaks, Chinese residue, citation integrity (dangling/uncited/duplicate), figure/table numbering, raw-data exclusion in zip | ✅ tested |
 | `package_submission.py` | Assemble `<problem><team>.pdf / cns.pdf / fj.zip`, exclude raw data, verify PDF page headers are continuous `Team <no> Page i of N` | ✅ tested |
+| `cross_ref_audit.py` | Citations `[1,3-5]` expansion, sequential-coding first-appearance order + renumbering map, figure/table caption vs in-text reference, equation numbering | ✅ tested |
+| `numerical_consistency.py` | Internal numeric consistency: abstract vs body, table Total-row recomputation, percentage shares, decimal drift, percent/fraction ambiguity | ✅ tested |
+| `gate.py` | **Single submission gate**: chains all checks + optional `--fix`, unified findings, exit `0=PASS / 1=WARN / 2=BLOCK`, lists every `[需人工复核]` item | ✅ tested |
+| `make_fixture.py` | Generate a reproducible synthetic defect fixture (`paper.docx`, `paper.pdf`, `cns.pdf`, `results.json`, `support/`) | ✅ tested |
 
 ### Honest boundaries
 
@@ -25,8 +29,24 @@ All scripts live in `skills/paper-audit/scripts/` and are covered by automated t
 - **Word field refresh** (TOC page numbers, `Page X of Y`) requires Word COM on Windows — see `skills/paper-audit/SKILL.md` §6.
 - **Claim cross-check verifies numbers only**. Figure visuals, unit consistency, methodological equivalence, Chinese text baked into PNGs, and signature quality are explicitly marked `[需人工复核]` rather than silently passed.
 - `compliance_check.py` / `package_submission.py` flag likely raw-data files by name; the final exclusion decision remains with the human reviewer.
+- `cross_ref_audit.py` / `numerical_consistency.py` are text-level checks: caption semantics, units, dimension analysis, and whether a percentage column is meant to sum to 100% are flagged for manual review rather than silently passed.
+- `gate.py --fix` keeps pre-fix findings as `[before]` informational rows for the audit trail; mechanical repair never clears semantic defects (dangling citations, abstract/body numeric conflicts, wrong totals, claim mismatches).
 
 ## End-to-end workflow
+
+One command for a verdict (recommended):
+
+```bash
+S=skills/paper-audit/scripts
+python $S/gate.py --paper paper.docx --fix \
+    --problem B --team apmcm26308666 \
+    --pdf paper.pdf --control cns.pdf \
+    --support-dir support/ --out-dir deliverables/ \
+    --reproduced results.json --out gate.md --json gate.json
+# exit code: 0 PASS / 1 WARN / 2 BLOCK (--allow-warn makes WARN exit 0)
+```
+
+Or run each stage explicitly:
 
 ```bash
 S=skills/paper-audit/scripts
@@ -46,6 +66,17 @@ python $S/compliance_check.py --paper fixed.docx --problem B --team apmcm2630866
     --pdf fixed.pdf --control cns.pdf --zip support.zip --out compliance.md
 python $S/package_submission.py --problem B --team apmcm26308666 \
     --paper fixed.pdf --control cns.pdf --support-dir support/ --out-dir deliverables/
+
+# 4. Cross-references & internal numeric consistency
+python $S/cross_ref_audit.py fixed.docx --out cross_ref.md
+python $S/numerical_consistency.py fixed.docx --out numbers.md
+```
+
+To see the entire toolkit on a reproducible defective paper without bringing your own files:
+
+```bash
+python $S/make_fixture.py --out-dir /tmp/fixture
+python $S/gate.py --paper /tmp/fixture/paper.docx --reproduced /tmp/fixture/results.json
 ```
 
 ## Example prompts
@@ -61,7 +92,7 @@ pip install python-docx pypdf reportlab pytest
 python -m pytest -q tests
 ```
 
-Synthetic `.docx` / `.pdf` / `.zip` fixtures cover cross-run subscripts, idempotent repair, audit verdicts, claim classification, citation integrity, PDF header continuity and raw-data exclusion. CI runs the same suite plus CLI smoke checks.
+Synthetic `.docx` / `.pdf` / `.zip` fixtures cover cross-run subscripts, idempotent repair, audit verdicts, claim classification, citation integrity, PDF header continuity and raw-data exclusion, plus v1.2 sequential citation order, figure/table cross-references, abstract/body numeric conflicts, table total recomputation, and before/after gate behavior. CI runs the same suite, CLI smoke checks, and an end-to-end gate run on the generated defect fixture.
 
 ## Install
 
@@ -82,9 +113,9 @@ python scripts/register_expert.py <expert-dir>
 - `.codebuddy-plugin/plugin.json` — manifest and display metadata
 - `agents/apmcm-paper-auditor.md` — expert behavior spec
 - `skills/paper-audit/SKILL.md` — scripted workflow + implementation status table
-- `skills/paper-audit/scripts/` — 6 audited scripts listed above
+- `skills/paper-audit/scripts/` — 10 audited scripts listed above
 - `skills/paper-audit/references/` — compliance checklist, gotchas
-- `tests/` — 14 tests over synthetic docx/pdf/zip fixtures
+- `tests/` — 21 tests over synthetic docx/pdf/zip fixtures
 - `.github/workflows/ci.yml` — pytest + CLI smoke checks
 - `avatars/expert.png` — 512×512 avatar
 

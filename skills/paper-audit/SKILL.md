@@ -1,6 +1,6 @@
 ---
 name: paper-audit
-description: "Toolkit for auditing and repairing modeling contest papers: Word compliance scanning, claim inventory and numeric cross-check, submission compliance, formula/subscript/TOC repair, and packaging. Use when verifying paper claims, fixing formatting, or assembling deliverables."
+description: "Toolkit for auditing and repairing modeling contest papers: one submission gate, Word compliance scanning, claim inventory and numeric cross-check, citation/figure/equation cross-reference audit, internal numeric consistency, submission compliance, formula/subscript/TOC repair, fixture generation, and packaging. Use when verifying paper claims, fixing formatting, or assembling deliverables."
 ---
 
 # Paper Audit Toolkit
@@ -20,10 +20,14 @@ description: "Toolkit for auditing and repairing modeling contest papers: Word c
 | Claim ↔ reproduced value cross-check + evidence chain | `scripts/compare_claims.py` | ✅ tested |
 | Submission compliance (naming, header, identity, citations, numbering, zip) | `scripts/compliance_check.py` | ✅ tested |
 | Package three files + PDF page-header verification | `scripts/package_submission.py` | ✅ tested |
+| Citation order / figure-table / equation cross-reference audit | `scripts/cross_ref_audit.py` | ✅ tested |
+| Internal numeric consistency (abstract/body, totals, percentages) | `scripts/numerical_consistency.py` | ✅ tested |
+| Single submission gate (orchestrates all checks, exit 0/1/2) | `scripts/gate.py` | ✅ tested |
+| Reproducible synthetic defect fixture | `scripts/make_fixture.py` | ✅ tested |
 | Word field refresh (TOC page numbers, `Page X of Y`) | — (Word COM) | 📋 procedure in §6 |
 | Figure visual content, baked-in Chinese, signature quality | — (manual) | 📋 always report `[需人工复核]` |
 
-14 automated tests (91% statement coverage) run in CI. Never claim a script did more than the table says.
+21 automated tests run in CI. Never claim a script did more than the table says.
 
 ## Workflow
 
@@ -103,6 +107,33 @@ python $S/package_submission.py --problem B --team apmcm26308666 \
 ```
 
 Produces `<problem><team>.pdf`, `<problem><team>cns.pdf`, `<problem><team>fj.zip` (source + results + figures + AI declaration; raw-data-like names excluded), and verifies page headers. Signature quality and figure labels remain manual checks.
+
+### 8. Single submission gate (recommended entrypoint)
+
+When the user wants a verdict rather than a single check, run `gate.py`. It chains
+formatting scan → optional deterministic repair → cross-reference audit → internal
+numeric consistency → claim cross-check → compliance → packaging, and returns one
+verdict with exit code `0=PASS / 1=WARN / 2=BLOCK` (`--allow-warn` makes WARN exit 0).
+
+```bash
+S=skills/paper-audit/scripts
+python $S/gate.py --paper paper.docx --fix \
+    --problem B --team apmcm26308666 \
+    --pdf paper.pdf --control cns.pdf \
+    --support-dir support/ --out-dir deliverables/ \
+    --reproduced results.json --out gate.md --json gate.json
+```
+
+- `--fix` shows a before/after comparison; pre-fix findings stay in the report as `[before]` informational rows and no longer block the post-fix verdict.
+- Mechanical repair never hides semantic defects: dangling citations, abstract/body numeric conflicts, wrong table totals and claim mismatches remain BLOCK.
+- Every `manual_review` row is listed under `Manual review required` as `[需人工复核]` — never silently passed.
+
+To reproduce the full demo without a real paper:
+
+```bash
+python $S/make_fixture.py --out-dir /tmp/fixture
+python $S/gate.py --paper /tmp/fixture/paper.docx --reproduced /tmp/fixture/results.json
+```
 
 ## References
 - `references/compliance_checklist.md` — APMCM/MCM/ICM rule checklist
