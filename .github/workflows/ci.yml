@@ -27,7 +27,8 @@ jobs:
       - name: Smoke check CLI entrypoints
         run: |
           for s in audit_docx fix_docx claim_inventory compare_claims compliance_check \
-                   package_submission cross_ref_audit numerical_consistency make_fixture gate; do
+                   package_submission cross_ref_audit numerical_consistency make_fixture \
+                   layout_audit pdf_audit manifest gate; do
             python skills/paper-audit/scripts/$s.py --help > /dev/null
           done
 
@@ -38,7 +39,12 @@ jobs:
           python $S/gate.py --paper /tmp/fixture/paper.docx \
             --problem B --team apmcm26308666 \
             --pdf /tmp/fixture/paper.pdf --control /tmp/fixture/cns.pdf \
-            --reproduced /tmp/fixture/results.json \
+            --support-dir /tmp/fixture/support --out-dir /tmp/deliverables \
+            --reproduced /tmp/fixture/results.json --layout --pdf-audit \
             --out /tmp/gate.md --json /tmp/gate.json || test $? -eq 2
           grep -q "XREF-03" /tmp/gate.md
           grep -q "NUM-01" /tmp/gate.md
+          grep -q "LAY-01" /tmp/gate.md
+          grep -q "PDF-06" /tmp/gate.md
+          grep -q "MAN-GEN" /tmp/gate.md
+          python $S/manifest.py --verify /tmp/deliverables/manifest.sha256.json | grep -q "MAN-02"

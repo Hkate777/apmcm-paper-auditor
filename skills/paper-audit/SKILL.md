@@ -1,6 +1,6 @@
 ---
 name: paper-audit
-description: "Toolkit for auditing and repairing modeling contest papers: one submission gate, Word compliance scanning, claim inventory and numeric cross-check, citation/figure/equation cross-reference audit, internal numeric consistency, submission compliance, formula/subscript/TOC repair, fixture generation, and packaging. Use when verifying paper claims, fixing formatting, or assembling deliverables."
+description: "Toolkit for auditing and repairing modeling contest papers: one submission gate, Word compliance scanning, claim inventory and numeric cross-check, citation/figure/equation cross-reference audit, internal numeric consistency, submission compliance, DOCX layout and PDF structural audit, SHA-256 delivery manifest, formula/subscript/TOC repair, fixture generation, and packaging. Use when verifying paper claims, fixing formatting, or assembling deliverables."
 ---
 
 # Paper Audit Toolkit
@@ -24,10 +24,13 @@ description: "Toolkit for auditing and repairing modeling contest papers: one su
 | Internal numeric consistency (abstract/body, totals, percentages) | `scripts/numerical_consistency.py` | ✅ tested |
 | Single submission gate (orchestrates all checks, exit 0/1/2) | `scripts/gate.py` | ✅ tested |
 | Reproducible synthetic defect fixture | `scripts/make_fixture.py` | ✅ tested |
+| DOCX layout audit (A4, margins, fonts, spacing, captions, image DPI) | `scripts/layout_audit.py` | ✅ tested, opt-in `--layout` |
+| PDF structure audit (size, blank pages, density, images, header order) | `scripts/pdf_audit.py` | ✅ tested, opt-in `--pdf-audit` |
+| Delivery SHA-256 manifest generation / verification | `scripts/manifest.py` | ✅ tested, auto on packaging |
 | Word field refresh (TOC page numbers, `Page X of Y`) | — (Word COM) | 📋 procedure in §6 |
 | Figure visual content, baked-in Chinese, signature quality | — (manual) | 📋 always report `[需人工复核]` |
 
-21 automated tests run in CI. Never claim a script did more than the table says.
+28 automated tests run in CI. Never claim a script did more than the table says.
 
 ## Workflow
 
@@ -112,8 +115,9 @@ Produces `<problem><team>.pdf`, `<problem><team>cns.pdf`, `<problem><team>fj.zip
 
 When the user wants a verdict rather than a single check, run `gate.py`. It chains
 formatting scan → optional deterministic repair → cross-reference audit → internal
-numeric consistency → claim cross-check → compliance → packaging, and returns one
-verdict with exit code `0=PASS / 1=WARN / 2=BLOCK` (`--allow-warn` makes WARN exit 0).
+numeric consistency → claim cross-check → compliance → packaging (+ SHA-256 manifest),
+and returns one verdict with exit code `0=PASS / 1=WARN / 2=BLOCK`
+(`--allow-warn` makes WARN exit 0).
 
 ```bash
 S=skills/paper-audit/scripts
@@ -121,11 +125,15 @@ python $S/gate.py --paper paper.docx --fix \
     --problem B --team apmcm26308666 \
     --pdf paper.pdf --control cns.pdf \
     --support-dir support/ --out-dir deliverables/ \
-    --reproduced results.json --out gate.md --json gate.json
+    --reproduced results.json --layout --pdf-audit \
+    --out gate.md --json gate.json
+python $S/manifest.py --verify deliverables/manifest.sha256.json
 ```
 
 - `--fix` shows a before/after comparison; pre-fix findings stay in the report as `[before]` informational rows and no longer block the post-fix verdict.
 - Mechanical repair never hides semantic defects: dangling citations, abstract/body numeric conflicts, wrong table totals and claim mismatches remain BLOCK.
+- `--layout` / `--pdf-audit` are opt-in because templates differ: stylistic deviations are `warn` with `[需人工复核]`, never presented as proof of a rule violation; image DPI and text density are estimates, not visual checks.
+- Packaging writes `manifest.sha256.json` automatically; `--verify-manifest <path>` can fold an existing manifest into the gate. A valid manifest proves byte integrity only.
 - Every `manual_review` row is listed under `Manual review required` as `[需人工复核]` — never silently passed.
 
 To reproduce the full demo without a real paper:

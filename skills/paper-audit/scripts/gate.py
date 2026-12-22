@@ -16,6 +16,9 @@ Pipeline (read-only unless --fix):
      compare_claims
   6. compliance_check      naming, header, identity, Chinese residue, raw data
   7. package_submission    three-file package + PDF page-header continuity (if --out-dir)
+  8. layout_audit          DOCX page size, margins, fonts, spacing, captions (--layout)
+  9. pdf_audit             PDF size, blank pages, density, images, headers (--pdf-audit)
+ 10. manifest              SHA-256 manifest generated on packaging, verified with --verify-manifest
 
 Exit codes: 0 = PASS, 1 = WARN, 2 = BLOCK (or 1 when --allow-warn).
 Nothing is silently passed: every manual_review item is listed in the report.
@@ -38,8 +41,11 @@ import compare_claims  # noqa: E402
 import compliance_check  # noqa: E402
 import cross_ref_audit  # noqa: E402
 import fix_docx  # noqa: E402
+import layout_audit  # noqa: E402
+import manifest  # noqa: E402
 import numerical_consistency  # noqa: E402
 import package_submission  # noqa: E402
+import pdf_audit  # noqa: E402
 
 
 def _normalize(source, result, historical=False):
@@ -67,7 +73,8 @@ def _normalize(source, result, historical=False):
 
 def run_gate(paper, problem=None, team=None, pdf=None, control=None, zip_path=None,
              support_dir=None, out_dir=None, reproduced=None, mapping=None,
-             fix=False, allow_warn=False):
+             fix=False, allow_warn=False, layout=False, pdf_structure=False,
+             verify_manifest=None):
     findings = []
     meta = {"paper": paper, "fix_applied": False}
 
@@ -131,6 +138,7 @@ def run_gate(paper, problem=None, team=None, pdf=None, control=None, zip_path=No
     if out_dir and support_dir and problem and team and pdf and control:
         pkg = package_submission.package(problem, team, pdf, control, support_dir, out_dir)
         meta["package"] = pkg["summary"]
+        meta["package_files"] = pkg["files"]
         pdf_v = pkg.get("pdf_verify", {})
         findings.append({
             "source": "package_submission", "code": "PKG-01", "item": "PDF 页眉连续性",
@@ -156,6 +164,46 @@ def run_gate(paper, problem=None, team=None, pdf=None, control=None, zip_path=No
                 "severity": "error", "passed": False, "detail": err,
                 "fix_hint": "修复交付包问题后重新打包", "manual_review": False,
             })
+
+    if layout:
+        findings.extend(_normalize("layout_audit", layout_audit.audit(active)))
+
+    if pdf_structure:
+        pdf_target = pdf
+        if meta.get("package_files"):
+            pdf_target = meta["package_files"]["paper"]
+        if pdf_target and os.path.isfile(pdf_target):
+            findings.extend(_normalize("pdf_audit", pdf_audit.audit(pdf_target, team=team)))
+        else:
+            findings.append({
+                "source": "pdf_audit", "code": "PDF-00", "item": "PDF 结构检查输入",
+                "severity": "error", "passed": False,
+                "detail": "未提供 --pdf 或打包所需的论文 PDF，无法做结构检查",
+                "fix_hint": "提供 --pdf paper.pdf，或启用 --out-dir 打包",
+                "manual_review": False,
+            })
+
+    if out_dir and meta.get("package_files"):
+        files = list(meta["package_files"].values())
+        try:
+            man = manifest.build_manifest(files=files, root=out_dir)
+            man_path = manifest.write_manifest(man, os.path.join(out_dir, "manifest.sha256.json"))
+            meta["manifest"] = man_path
+            findings.append({
+                "source": "manifest", "code": "MAN-GEN", "item": "交付包 SHA-256 清单",
+                "severity": "info", "passed": True,
+                "detail": f"已生成 {man_path}：{man['file_count']} 个文件",
+                "fix_hint": "", "manual_review": False,
+            })
+        except OSError as exc:
+            findings.append({
+                "source": "manifest", "code": "MAN-GEN", "item": "交付包 SHA-256 清单",
+                "severity": "warn", "passed": False, "detail": f"生成失败：{exc}",
+                "fix_hint": "检查交付目录写权限", "manual_review": False,
+            })
+
+    if verify_manifest:
+        findings.extend(_normalize("manifest", {"checks": manifest.verify_manifest(verify_manifest)}))
 
     errors = sum(1 for f in findings if not f["passed"] and f["severity"] == "error")
     warnings = sum(1 for f in findings if not f["passed"] and f["severity"] == "warn")
@@ -213,13 +261,16 @@ def main(argv=None):
     ap.add_argument("--mapping")
     ap.add_argument("--fix", action="store_true", help="apply deterministic repairs before auditing")
     ap.add_argument("--allow-warn", action="store_true", help="exit 0 on WARN")
+    ap.add_argument("--layout", action="store_true", help="include DOCX layout audit")
+    ap.add_argument("--pdf-audit", action="store_true", help="include PDF structural audit")
+    ap.add_argument("--verify-manifest", default=None, help="verify an existing SHA-256 manifest")
     ap.add_argument("--out")
     ap.add_argument("--json")
     args = ap.parse_args(argv)
     res = run_gate(
         args.paper, args.problem, args.team, args.pdf, args.control, args.zip,
         args.support_dir, args.out_dir, args.reproduced, args.mapping,
-        args.fix, args.allow_warn,
+        args.fix, args.allow_warn, args.layout, args.pdf_audit, args.verify_manifest,
     )
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:

@@ -4,11 +4,11 @@ An AI expert that audits modeling-contest papers: verifies paper claims against 
 
 ## Type
 
-Agent (single AI expert). Category: 10-ProjectQuality. Version: 1.2.0.
+Agent (single AI expert). Category: 10-ProjectQuality. Version: 1.3.0.
 
 ## What actually works
 
-All scripts live in `skills/paper-audit/scripts/` and are covered by automated tests (21 tests, CI on every push).
+All scripts live in `skills/paper-audit/scripts/` and are covered by automated tests (28 tests, CI on every push).
 
 | Script | Function | Status |
 |--------|----------|--------|
@@ -22,6 +22,9 @@ All scripts live in `skills/paper-audit/scripts/` and are covered by automated t
 | `numerical_consistency.py` | Internal numeric consistency: abstract vs body, table Total-row recomputation, percentage shares, decimal drift, percent/fraction ambiguity | ✅ tested |
 | `gate.py` | **Single submission gate**: chains all checks + optional `--fix`, unified findings, exit `0=PASS / 1=WARN / 2=BLOCK`, lists every `[需人工复核]` item | ✅ tested |
 | `make_fixture.py` | Generate a reproducible synthetic defect fixture (`paper.docx`, `paper.pdf`, `cns.pdf`, `results.json`, `support/`) | ✅ tested |
+| `layout_audit.py` | DOCX layout: A4 size, margins, body font size/line spacing consistency, header + PAGE field, heading hierarchy, figure/table captions, image DPI estimate | ✅ tested |
+| `pdf_audit.py` | PDF structure: readability/encryption, page size uniformity, blank/near-blank pages, text density, image XObjects, header page sequence | ✅ tested |
+| `manifest.py` | SHA-256 delivery manifest generation and `--verify` integrity check | ✅ tested |
 
 ### Honest boundaries
 
@@ -31,6 +34,8 @@ All scripts live in `skills/paper-audit/scripts/` and are covered by automated t
 - `compliance_check.py` / `package_submission.py` flag likely raw-data files by name; the final exclusion decision remains with the human reviewer.
 - `cross_ref_audit.py` / `numerical_consistency.py` are text-level checks: caption semantics, units, dimension analysis, and whether a percentage column is meant to sum to 100% are flagged for manual review rather than silently passed.
 - `gate.py --fix` keeps pre-fix findings as `[before]` informational rows for the audit trail; mechanical repair never clears semantic defects (dangling citations, abstract/body numeric conflicts, wrong totals, claim mismatches).
+- `layout_audit.py` / `pdf_audit.py` are **opt-in** (`--layout` / `--pdf-audit`): contest templates vary, so stylistic deviations are `warn` with `[需人工复核]` rather than blocking a valid submission; image DPI and text density are estimates from OOXML/pypdf, not visual verification.
+- Packaging via `gate.py --out-dir` writes `manifest.sha256.json` for the three deliverables; verify before upload with `manifest.py --verify`. A valid manifest proves byte-level integrity, not that the contents are correct.
 
 ## End-to-end workflow
 
@@ -42,7 +47,9 @@ python $S/gate.py --paper paper.docx --fix \
     --problem B --team apmcm26308666 \
     --pdf paper.pdf --control cns.pdf \
     --support-dir support/ --out-dir deliverables/ \
-    --reproduced results.json --out gate.md --json gate.json
+    --reproduced results.json --layout --pdf-audit \
+    --out gate.md --json gate.json
+python $S/manifest.py --verify deliverables/manifest.sha256.json
 # exit code: 0 PASS / 1 WARN / 2 BLOCK (--allow-warn makes WARN exit 0)
 ```
 
@@ -70,6 +77,11 @@ python $S/package_submission.py --problem B --team apmcm26308666 \
 # 4. Cross-references & internal numeric consistency
 python $S/cross_ref_audit.py fixed.docx --out cross_ref.md
 python $S/numerical_consistency.py fixed.docx --out numbers.md
+
+# 5. Layout, PDF structure & delivery manifest
+python $S/layout_audit.py fixed.docx --json > layout.json
+python $S/pdf_audit.py fixed.pdf --team apmcm26308666 --json > pdf.json
+python $S/manifest.py --dir deliverables/ --out deliverables/manifest.sha256.json
 ```
 
 To see the entire toolkit on a reproducible defective paper without bringing your own files:
@@ -92,7 +104,7 @@ pip install -r requirements.txt
 python -m pytest -q tests
 ```
 
-Synthetic `.docx` / `.pdf` / `.zip` fixtures cover cross-run subscripts, idempotent repair, audit verdicts, claim classification, citation integrity, PDF header continuity and raw-data exclusion, plus v1.2 sequential citation order, figure/table cross-references, abstract/body numeric conflicts, table total recomputation, and before/after gate behavior. CI runs the same suite, CLI smoke checks, and an end-to-end gate run on the generated defect fixture.
+Synthetic `.docx` / `.pdf` / `.zip` fixtures cover cross-run subscripts, idempotent repair, audit verdicts, claim classification, citation integrity, PDF header continuity and raw-data exclusion, plus v1.2 sequential citation order, figure/table cross-references, abstract/body numeric conflicts, table total recomputation, and before/after gate behavior, plus v1.3 layout rules, PDF structural checks and SHA-256 manifest tamper detection. CI runs the same suite, CLI smoke checks, and an end-to-end gate run on the generated defect fixture.
 
 ## Install
 
@@ -113,10 +125,10 @@ python scripts/register_expert.py <expert-dir>
 - `.codebuddy-plugin/plugin.json` — manifest and display metadata
 - `agents/apmcm-paper-auditor.md` — expert behavior spec
 - `skills/paper-audit/SKILL.md` — scripted workflow + implementation status table
-- `skills/paper-audit/scripts/` — 10 audited scripts listed above
+- `skills/paper-audit/scripts/` — 13 audited scripts listed above
 - `skills/paper-audit/references/` — compliance checklist, gotchas
 - `requirements.txt` — Python dependencies for tests and scripts
-- `tests/` — 21 tests over synthetic docx/pdf/zip fixtures
+- `tests/` — 28 tests over synthetic docx/pdf/zip fixtures
 - `.github/workflows/ci.yml` — pytest + CLI smoke checks
 - `avatars/expert.png` — 512×512 avatar
 
