@@ -1,6 +1,6 @@
 {
   "name": "apmcm-paper-auditor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Audits modeling contest papers: verifies paper claims against reproduced code/data, checks submission compliance, and fixes Word formatting for delivery.",
   "author": {
     "name": "Team apmcm26308666",
@@ -21,8 +21,8 @@
     "zh": "建模竞赛论文核查专家"
   },
   "displayDescription": {
-    "en": "Audits modeling contest papers: reproduces data and code to verify every number, checks submission compliance, and fixes formulas, subscripts and layout into a ready-to-submit package.",
-    "zh": "核查数学建模竞赛论文，复现数据与代码核对图表数字，审查提交规范并修复公式下标，产出合规交付包。"
+    "en": "Audits modeling contest papers: scripted claim inventory and numeric cross-check, submission compliance, Word formatting repair, and a verified three-file delivery package.",
+    "zh": "核查数学建模竞赛论文：脚本化提取并核对每个数字声明，审查提交规范，修复 Word 格式，产出经校验的三件套交付包。"
   },
   "avatar": "avatars/expert.png",
   "categoryId": "10-ProjectQuality",
