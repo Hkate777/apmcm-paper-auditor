@@ -88,7 +88,7 @@ python $S/gate.py --paper /tmp/fixture/paper.docx --reproduced /tmp/fixture/resu
 ## Tests
 
 ```bash
-pip install python-docx pypdf reportlab pytest
+pip install -r requirements.txt
 python -m pytest -q tests
 ```
 
@@ -115,6 +115,7 @@ python scripts/register_expert.py <expert-dir>
 - `skills/paper-audit/SKILL.md` — scripted workflow + implementation status table
 - `skills/paper-audit/scripts/` — 10 audited scripts listed above
 - `skills/paper-audit/references/` — compliance checklist, gotchas
+- `requirements.txt` — Python dependencies for tests and scripts
 - `tests/` — 21 tests over synthetic docx/pdf/zip fixtures
 - `.github/workflows/ci.yml` — pytest + CLI smoke checks
 - `avatars/expert.png` — 512×512 avatar
