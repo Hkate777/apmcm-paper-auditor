@@ -1,6 +1,6 @@
 ---
 name: paper-audit
-description: "Toolkit for auditing and repairing modeling contest papers: Word compliance scanning, formula/subscript/TOC repair, and submission packaging. Use when verifying paper claims, fixing formatting, or assembling deliverables."
+description: "Toolkit for auditing and repairing modeling contest papers: Word compliance scanning, claim inventory and numeric cross-check, submission compliance, formula/subscript/TOC repair, and packaging. Use when verifying paper claims, fixing formatting, or assembling deliverables."
 ---
 
 # Paper Audit Toolkit
@@ -9,49 +9,77 @@ description: "Toolkit for auditing and repairing modeling contest papers: Word c
 
 | Capability | Script | Status |
 |-----------|--------|--------|
-| Compliance scan (placeholders, Chinese, `$$`, CO2, subscripts, TOC, header, whitespace) | `scripts/audit_docx.py` | ✅ read-only, tested |
-| Chemical subscripts: literal `CO2` → real subscript runs | `scripts/fix_docx.py --subscripts` | ✅ tested |
-| Remove page-number restarts for continuous numbering | `scripts/fix_docx.py --page-numbers` | ✅ tested |
-| Static TOC paragraphs → real TOC field + `updateFields` | `scripts/fix_docx.py --toc` | ✅ tested |
+| Structured compliance scan (11 checks, `--json`) | `scripts/audit_docx.py` | ✅ read-only, tested |
+| Cross-run chemical subscripts (`CO2/H2O/PM2.5/...`) | `scripts/fix_docx.py --subscripts` | ✅ tested, idempotent |
+| Remove page-number restarts (any `start` value) | `scripts/fix_docx.py --page-numbers` | ✅ tested |
+| Static TOC → real TOC field + `updateFields` | `scripts/fix_docx.py --toc` | ✅ tested |
 | Strip Word auto-numbering from `[n]` references | `scripts/fix_docx.py --refs` | ✅ tested |
-| Replace Chinese font names in XML attributes | `scripts/fix_docx.py --fonts` | ✅ tested |
-| `$$...$$` → OMML equation objects | `scripts/fix_docx.py --formulas` | ⚠️ best-effort; some LaTeX constructs yield malformed OMML in `mathml2omml` and are skipped with a warning |
-| PAGE / NUMPAGES header fields | — (manual Word COM) | 📋 procedure in `references/gotchas.md` |
-| Fact reproduction (run cited script, compare numbers) | — (agent workflow) | 📋 see §1–3 below |
-| Submission packaging | — (agent workflow) | 📋 see §7 below |
+| Clean Chinese font attributes only (`w:rFonts`) | `scripts/fix_docx.py --fonts` | ✅ tested |
+| `$$...$$` / `\[...\]` → OMML equations | `scripts/fix_docx.py --formulas` | ⚠️ best-effort; malformed conversions skipped with warning |
+| Numeric claim inventory (table / narrative / abstract) | `scripts/claim_inventory.py` | ✅ tested |
+| Claim ↔ reproduced value cross-check + evidence chain | `scripts/compare_claims.py` | ✅ tested |
+| Submission compliance (naming, header, identity, citations, numbering, zip) | `scripts/compliance_check.py` | ✅ tested |
+| Package three files + PDF page-header verification | `scripts/package_submission.py` | ✅ tested |
+| Word field refresh (TOC page numbers, `Page X of Y`) | — (Word COM) | 📋 procedure in §6 |
+| Figure visual content, baked-in Chinese, signature quality | — (manual) | 📋 always report `[需人工复核]` |
 
-Fact reproduction, compliance judgment and packaging are **agent reasoning tasks**, not scripted. The scripts handle mechanical docx edits only.
+14 automated tests (91% statement coverage) run in CI. Never claim a script did more than the table says.
 
 ## Workflow
 
-### 1. Build claim inventory
-Extract every number from the paper (tables, figures, abstract, narrative) into a list. Locate the exact script the paper cites. Never compare against a different script version or dataset.
+### 1. Scan and repair formatting (deterministic loop)
 
-### 2. Reproduce
-Run the cited script on the actual data:
+```bash
+S=skills/paper-audit/scripts
+python $S/audit_docx.py paper.docx --json > audit_before.json
+python $S/fix_docx.py paper.docx -o fixed.docx --all
+python $S/audit_docx.py fixed.docx --json > audit_after.json
 ```
-python <cited_script>.py --data_dir <dir> --out_dir <results>
-```
-Record CSV outputs and figure paths. Keep the log.
 
-### 3. Cross-check
-Compare paper values vs reproduced values per cell. Classify: exact / rounding / inconsistent / no-source. For "no-source" tables, run a dedicated script or recommend deletion.
+Read `audit_after.json`: `summary.verdict` must not be `BLOCK`. Every check carries a `fix_hint`; report unpassed checks by code, not as vague prose. Formula deps: `pip install latex2mathml mathml2omml`.
 
-### 4. Compliance scan
+### 2. Build claim inventory and reproduce
+
+**Always run the exact script the paper cites** on the actual data. A different script version or dataset turns a comparison into a false accusation. Keep the run log and CSV outputs.
+
+```bash
+python $S/claim_inventory.py fixed.docx --json claims.json --csv claims.csv
 ```
-python scripts/audit_docx.py <paper.docx>
+
+The inventory locates every numeric claim (table cell, narrative metric, abstract) with paragraph/cell coordinates and a `hint_metric`.
+
+### 3. Cross-check numbers (evidence chain)
+
+```bash
+python $S/compare_claims.py --inventory claims.json --reproduced results.json \
+    --out diff.md --json diff.json
 ```
+
+`results.json` is a flat `{metric: value}` object (or `{"metrics": {...}}`); CSV long format `metric,value` also works. Use `--map mapping.json` when claim IDs need explicit metric names.
+
+Verdicts: `exact` / `rounding` (within 0.5% by default) / `inconsistent` / `exact_by_value` / `no-source`. Report the `diff.md` table as the evidence chain: position / paper value / reproduced value / verdict. The script checks **numbers only** — figures, units and method equivalence still need human/agent review.
+
+### 4. Compliance check
+
+```bash
+python $S/compliance_check.py --paper fixed.docx --problem B --team apmcm26308666 \
+    --pdf fixed.pdf --control cns.pdf --zip support.zip --out compliance.md
+```
+
+Covers file naming, header/team consistency, identity leaks, Chinese residue, citation integrity (dangling / uncited / duplicate), figure/table numbering, likely raw data in support zip. Anything marked `manual_review: true` must be reported as `[需人工复核]`, not passed silently.
 
 ### 5. Format repair
+
+```bash
+python $S/fix_docx.py <paper> -o <fixed> --all
 ```
-python scripts/fix_docx.py <paper.docx> -o <fixed.docx> --all
-```
-Or select individual fixes: `--subscripts --toc --page-numbers --refs --formulas --fonts`.
-The script never overwrites the input unless `-o` is omitted; in that case a `.bak` is created.
-Formula deps: `pip install latex2mathml mathml2omml`.
+
+Or individual flags: `--subscripts --toc --page-numbers --refs --formulas --fonts`. The script never overwrites the input unless `-o` is omitted; in that case a `.bak` is created. Formula repair is best-effort; skipped formulas are printed with a warning.
 
 ### 6. Word field refresh (Windows, Word installed)
+
 TOC page numbers and `Page X of Y` need Word to recalculate:
+
 ```powershell
 $word=New-Object -ComObject Word.Application
 $word.Visible=$false; $word.DisplayAlerts=0
@@ -63,13 +91,20 @@ foreach($t in $doc.TablesOfContents){$t.UpdatePageNumbers()}
 $doc.Save()
 $doc.ExportAsFixedFormat($pdf,17)
 ```
-Verify PDF page text: first line `Team <number> Page 1 of N`, then increments continuously.
+
+Verify PDF page text: first line `Team <number> Page 1 of N`, then increments continuously. `package_submission.py` automates this check.
 
 ### 7. Package
-- `<problem><team>.pdf` — paper
-- `<problem><team>cns.pdf` — signed control sheet
-- `<problem><team>fj.zip` — source + results + figures + AI declaration (exclude original competition data)
+
+```bash
+python $S/package_submission.py --problem B --team apmcm26308666 \
+    --paper fixed.pdf --control cns.pdf --support-dir support/ \
+    --out-dir deliverables/
+```
+
+Produces `<problem><team>.pdf`, `<problem><team>cns.pdf`, `<problem><team>fj.zip` (source + results + figures + AI declaration; raw-data-like names excluded), and verifies page headers. Signature quality and figure labels remain manual checks.
 
 ## References
 - `references/compliance_checklist.md` — APMCM/MCM/ICM rule checklist
 - `references/gotchas.md` — hard-won lessons from real audits
+- `tests/` — synthetic docx/pdf/zip fixtures showing every script's expected behavior
