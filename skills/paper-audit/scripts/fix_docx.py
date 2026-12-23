@@ -50,30 +50,75 @@ def make_run(rpr_owner, text, subscript=False):
     return r
 
 
+# 常见 chemical / 数学下标：CO2, H2O, NO2, SO2, PM2.5, CH4, N2O, O3 ...
+# 负向前查保证 CO2 里的 O2 不会被二次匹配；数字部分（含小数点）整体下标化。
+CHEMICAL_SUB_RE = re.compile(
+    r"(?<![A-Za-z0-9])((?:CO|NO|SO|CH|PM|H|N|O)(\d+(?:\.\d+)?))"
+)
+
+
 def fix_subscripts(doc, pattern="CO2"):
-    """Replace literal formula text with real subscript runs (e.g. CO2 -> CO + sub 2)."""
+    """Replace literal formula text with real subscript runs (CO2 -> CO + sub 2).
+
+    Works across run boundaries: Word often splits 'CO2' into separate runs
+    ('CO' and '2'), which a per-run search misses. Rebuilds only paragraphs
+    that contain a match, preserving each run's original rPr.
+    """
+    custom = pattern != "CO2"
+    rx = re.compile(re.escape(pattern)) if custom else CHEMICAL_SUB_RE
     n = 0
-    head, tail = pattern[:-1], pattern[-1]
     for p in iter_paras(doc):
-        for r in list(p.runs):
-            if pattern not in r.text:
-                continue
-            parts = r.text.split(pattern)
+        runs = list(p.runs)
+        if not runs:
+            continue
+        full = "".join(r.text for r in runs)
+        matches = list(rx.finditer(full))
+        if not matches:
+            continue
+        chars = []
+        for r in runs:
             rpr = r._r.find(qn("w:rPr"))
-            new = []
-            for i, seg in enumerate(parts):
-                if seg:
-                    new.append(make_run(rpr, seg))
-                if i < len(parts) - 1:
-                    new.append(make_run(rpr, head))
-                    new.append(make_run(rpr, tail, subscript=True))
-                    n += 1
-            parent = r._r.getparent()
-            idx = list(parent).index(r._r)
-            for nr in new:
-                parent.insert(idx, nr)
-                idx += 1
+            va = rpr.find(qn("w:vertAlign")) if rpr is not None else None
+            already_sub = va is not None and va.get(qn("w:val")) == "subscript"
+            for ch in r.text:
+                chars.append([ch, rpr, False, already_sub])
+        for m in reversed(matches):
+            if custom:
+                s, e = m.start(), m.end()
+                split = e - len(pattern[:-1])
+            else:
+                s, e = m.start(1), m.end(1)
+                split = m.start(2)
+            targets = [i for i in range(split, e) if not chars[i][3]]
+            if not targets:
+                continue  # 已下标化，保证重复运行幂等
+            for i in targets:
+                chars[i][2] = True
+            n += 1
+        parent = runs[0]._r.getparent()
+        idx = list(parent).index(runs[0]._r)
+        new_runs = []
+        cur_key, buf = None, []
+
+        def flush():
+            nonlocal cur_key, buf
+            if buf:
+                rpr, sub = cur_key
+                new_runs.append(make_run(rpr, "".join(buf), subscript=sub))
+                buf = []
+
+        for ch, rpr, sub, _ in chars:
+            key = (rpr, sub)
+            if key != cur_key:
+                flush()
+                cur_key = key
+            buf.append(ch)
+        flush()
+        for r in runs:
             parent.remove(r._r)
+        for nr in new_runs:
+            parent.insert(idx, nr)
+            idx += 1
     return n
 
 
@@ -132,14 +177,14 @@ def install_toc(doc, levels="1-3"):
 
 
 def remove_page_restarts(doc):
-    """Remove w:pgNumType[start=1] so page numbers run continuously."""
+    """Remove any w:pgNumType[start=...] so page numbers run continuously."""
     n = 0
     for sec in doc.sections:
         sectPr = sec._sectPr
-        pg = sectPr.find(qn("w:pgNumType"))
-        if pg is not None and pg.get(qn("w:start")) in ("1", "0"):
-            sectPr.remove(pg)
-            n += 1
+        for pg in list(sectPr.findall(qn("w:pgNumType"))):
+            if pg.get(qn("w:start")) is not None:
+                sectPr.remove(pg)
+                n += 1
     return n
 
 
@@ -183,51 +228,6 @@ def repair_omml(xml):
     )
 
 
-def fix_formulas(doc):
-    """Convert $$...$$ paragraphs to OMML. Needs latex2mathml + mathml2omml."""
-    try:
-        import latex2mathml.converter
-        from mathml2omml import convert as mml2omml
-    except ImportError:
-        return -1, "formula repair needs: pip install latex2mathml mathml2omml"
-    n = 0
-    skipped = 0
-    repaired = 0
-    for para in doc.paragraphs:
-        m = re.fullmatch(r"\$\$\s*(.+?)\s*\$\$", para.text.strip())
-        if not m:
-            continue
-        expr = m.group(1)
-        try:
-            mml = latex2mathml.converter.convert(expr)
-            xml = mml2omml(mml)
-            if "xmlns:m=" not in xml:
-                xml = xml.replace("<m:oMath",
-                                  '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"', 1)
-            try:
-                node = parse_xml(xml)
-            except Exception:
-                fixed_xml = repair_omml(xml)
-                node = parse_xml(fixed_xml)
-                repaired += 1
-        except Exception as e:
-            skipped += 1
-            print("  skip formula:", expr[:40], "|", type(e).__name__, file=sys.stderr)
-            continue
-        p = para._p
-        for child in list(p):
-            if child.tag != qn("w:pPr"):
-                p.remove(child)
-        p.append(node)
-        n += 1
-    msg = "formulas converted"
-    if repaired:
-        msg += " (%d repaired)" % repaired
-    if skipped:
-        msg += " (skipped %d malformed)" % skipped
-    return n, msg
-
-
 def install_header_fields(doc, team):
     """Rebuild header with 'Team <team> Page {PAGE} of {NUMPAGES}' fields."""
     n = 0
@@ -251,14 +251,70 @@ def install_header_fields(doc, team):
     return n
 
 
-def strip_chinese_font_names(doc):
-    """Replace Chinese font names in XML attributes (e.g. 宋体 -> Arial)."""
+def fix_formulas(doc):
+    """Convert $$...$$ paragraphs to OMML. Needs latex2mathml + mathml2omml."""
+    try:
+        import latex2mathml.converter
+        from mathml2omml import convert as mml2omml
+    except ImportError:
+        return -1, "formula repair needs: pip install latex2mathml mathml2omml"
     n = 0
-    for part in [doc.element.body, doc.styles.element, doc.settings.element]:
-        for el in part.iter():
-            for key, val in list(el.attrib.items()):
-                if re.search(r"[\u4e00-\u9fff]", val):
-                    el.set(key, re.sub(r"[\u4e00-\u9fff]+", "Arial", val))
+    skipped = 0
+    repaired = 0
+    for para in iter_paras(doc):
+        text = para.text.strip()
+        m = re.fullmatch(r"\$\$\s*(.+?)\s*\$\$|\\\[\s*(.+?)\s*\\\]", text)
+        if not m:
+            continue
+        expr = m.group(1) or m.group(2)
+        try:
+            mml = latex2mathml.converter.convert(expr)
+            xml = mml2omml(mml)
+            if "xmlns:m=" not in xml:
+                xml = xml.replace("<m:oMath",
+                                  '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"', 1)
+            try:
+                node = parse_xml(xml)
+            except Exception:
+                node = parse_xml(repair_omml(xml))
+                repaired += 1
+        except Exception as e:
+            skipped += 1
+            print("  skip formula:", expr[:40], "|", type(e).__name__, file=sys.stderr)
+            continue
+        p = para._p
+        for child in list(p):
+            if child.tag != qn("w:pPr"):
+                p.remove(child)
+        p.append(node)
+        n += 1
+    msg = "formulas converted"
+    if repaired:
+        msg += " (%d repaired)" % repaired
+    if skipped:
+        msg += " (skipped %d malformed)" % skipped
+    return n, msg
+
+
+def strip_chinese_font_names(doc):
+    """Clean Chinese font names in w:rFonts attributes only.
+
+    Word COM on zh-CN Office injects Chinese into rFonts@eastAsia / @ascii /
+    @hAnsi / @cs. Replacing arbitrary XML attributes with Arial was too broad
+    (it could corrupt unrelated metadata); scope the fix to font attributes:
+    ascii/hAnsi -> Arial, eastAsia/cs -> remove the attribute.
+    """
+    n = 0
+    font_attrs = (qn("w:ascii"), qn("w:hAnsi"), qn("w:eastAsia"), qn("w:cs"))
+    for part in (doc.element.body, doc.styles.element):
+        for el in part.iter(qn("w:rFonts")):
+            for key in font_attrs:
+                val = el.get(key)
+                if val and re.search(r"[\u4e00-\u9fff]", val):
+                    if key in (qn("w:ascii"), qn("w:hAnsi")):
+                        el.set(key, "Arial")
+                    else:
+                        del el.attrib[key]
                     n += 1
     return n
 
@@ -273,9 +329,9 @@ def main():
     ap.add_argument("--refs", action="store_true")
     ap.add_argument("--formulas", action="store_true")
     ap.add_argument("--fonts", action="store_true")
-    ap.add_argument("--header-team", metavar="TEAM",
-                    help="install PAGE/NUMPAGES header with 'Team <TEAM> Page X of Y'")
     ap.add_argument("--all", action="store_true")
+    ap.add_argument("--header-team", metavar="TEAM",
+                    help="install 'Team <TEAM> Page {PAGE} of {NUMPAGES}' header fields")
     ap.add_argument("--pattern", default="CO2", help="formula text to subscript (default CO2)")
     args = ap.parse_args()
 
