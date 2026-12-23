@@ -70,11 +70,12 @@ def package(problem, team, paper, control, support_dir, out_dir):
             for fn in sorted(files):
                 full = os.path.join(root, fn)
                 rel = os.path.relpath(full, support_dir)
-                if EXCLUDE_RE.search(rel):
-                    excluded.append(rel)
+                arc = rel.replace(os.sep, "/")  # ZIP entries always use forward slashes
+                if EXCLUDE_RE.search(arc):
+                    excluded.append(arc)
                     continue
-                zf.write(full, rel)
-                included.append(rel)
+                zf.write(full, arc)
+                included.append(arc)
 
     pdf_check = verify_pdf_pages(dst_paper, team=team)
     errors = []
